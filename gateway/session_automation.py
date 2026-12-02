@@ -438,9 +438,21 @@ def committed_route_envelope(authority, entry, *, human_only=False, user_id=None
     borrows), or ``None`` while no matching message was admitted there. ``human_only`` skips an
     automation wake's own envelope, so a reused route cannot launder a sender through it;
     ``user_id`` keeps a shared route's wake on the producer's own authenticated sender."""
+    admissions = authority_persistence(authority).admissions
+    owner = authority.logical_owner(entry.session_id)
+
+    # Fast path: when neither filter is active the newest ``native_text_v1`` row is the answer,
+    # and ``latest_admission`` reads only that one row (index-guided, no full-history decode).
+    if not human_only and user_id is None:
+        row = admissions.latest_admission(session_id=owner, payload_marker='native_text_v1')
+        if row is None:
+            return None
+        envelope = row.payload.get('native_text_v1')
+        return envelope if envelope and 'provenance' in envelope else None
+
+    # Slow path: ``human_only`` and ``user_id`` require inspecting multiple payloads.
     # Admissions belong to the logical root; ``entry.session_id`` is only the transcript tip.
-    prior = authority_persistence(authority).admissions.list(session_id=authority.logical_owner(entry.session_id),
-                                                             pending_only=False)
+    prior = admissions.list(session_id=owner, pending_only=False)
     for row in reversed(prior):
         envelope = row.payload.get('native_text_v1')
         if not envelope or (human_only and 'automation' in envelope):
